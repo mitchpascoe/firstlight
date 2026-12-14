@@ -2,10 +2,15 @@ pub mod roman;
 mod text;
 pub mod webb;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use chrono::NaiveDate;
+use serde_json::{Value, json};
+
+/// Fetches one source's catalogue, handing over each batch as it arrives.
+pub type Fetcher = Arc<dyn Fn(Source, &mut dyn FnMut(Vec<Image>)) -> Result<()> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -62,19 +67,56 @@ impl Image {
     }
 }
 
+impl Image {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "source": self.source.name(),
+            "id": self.id,
+            "title": self.title,
+            "date": self.date.map(|date| date.to_string()),
+            "description": self.description,
+            "credit": self.credit,
+            "preview_url": self.preview_url,
+            "wallpaper_url": self.wallpaper_url,
+        })
+    }
+
+    pub fn from_json(value: &Value) -> Option<Image> {
+        let text = |field: &str| value[field].as_str().map(str::to_string);
+        Some(Image {
+            source: Source::parse(value["source"].as_str()?)?,
+            id: text("id")?,
+            title: text("title")?,
+            date: value["date"].as_str().and_then(|date| date.parse().ok()),
+            description: text("description")?,
+            credit: text("credit")?,
+            preview_url: text("preview_url").filter(|url| url.starts_with("https://"))?,
+            wallpaper_url: text("wallpaper_url").filter(|url| url.starts_with("https://"))?,
+        })
+    }
+}
+
 /// Newest first. Images without a date keep their source order, after the dated ones.
 pub fn sort(images: &mut [Image]) {
     images.sort_by(|a, b| b.date.cmp(&a.date));
 }
 
+/// Catalogue pages are small. Give up early so a slow site reads as down, not as a hang.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
 pub fn http() -> ureq::Agent {
+    agent(DOWNLOAD_TIMEOUT)
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(timeout))
         .user_agent(concat!("firstlight/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
 
 fn get_text(url: &str) -> Result<String> {
-    Ok(http().get(url).call()?.body_mut().read_to_string()?)
+    Ok(agent(PAGE_TIMEOUT).get(url).call()?.body_mut().read_to_string()?)
 }

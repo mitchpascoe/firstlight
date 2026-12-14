@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::source::http;
 
-fn dir() -> Result<PathBuf> {
+pub fn dir() -> Result<PathBuf> {
     let dir = dirs::cache_dir()
         .context("No cache directory")?
         .join("firstlight");

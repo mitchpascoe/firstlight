@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 
 use firstlight::app::App;
 use firstlight::preview::PreviewManager;
-use firstlight::source::{self, Image, Source};
+use firstlight::source::{self, Fetcher, Image, Source};
+use firstlight::{cache, catalogue};
 use firstlight::wallpaper;
 
 const USAGE: &str = "\
@@ -60,12 +61,21 @@ fn browse() -> Result<()> {
     let mut terminal = ratatui::init();
     let mut app = App::new(
         PreviewManager::new(),
-        Arc::new(|source, emit| source.fetch(emit)),
+        fetcher(),
         Arc::new(wallpaper::set_from),
     );
     let result = app.run(&mut terminal);
     ratatui::restore();
     result
+}
+
+/// The live sources, with the last good catalogue kept on disk for offline starts.
+fn fetcher() -> Fetcher {
+    let live: Fetcher = Arc::new(|source, emit| source.fetch(emit));
+    match cache::dir() {
+        Ok(dir) => catalogue::remembering(dir, live),
+        Err(_) => live,
+    }
 }
 
 fn catalogue(args: &[&str]) -> Result<Vec<Image>> {
@@ -77,7 +87,7 @@ fn catalogue(args: &[&str]) -> Result<Vec<Image>> {
 
     let mut images = Vec::new();
     for source in &sources {
-        let fetched = source.fetch(&mut |batch| images.extend(batch));
+        let fetched = fetcher()(*source, &mut |batch| images.extend(batch));
         match fetched {
             Err(err) if sources.len() == 1 => return Err(err),
             Err(err) => eprintln!("firstlight: {} skipped: {err:#}", source.name()),

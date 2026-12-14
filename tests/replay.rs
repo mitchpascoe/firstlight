@@ -153,6 +153,43 @@ fn one_dead_source_leaves_the_other_usable() {
     assert!(screen.contains("Roman: science.nasa.gov is down"), "{screen}");
 }
 
+fn screen_of(fetcher: firstlight::source::Fetcher) -> String {
+    let mut app = App::new(PreviewManager::disabled(), fetcher, Arc::new(|_| Ok(())));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.is_busy() && Instant::now() < deadline {
+        app.pump();
+    }
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    terminal.backend().to_string()
+}
+
+#[test]
+fn the_last_good_catalogue_survives_going_offline() {
+    let dir = std::env::temp_dir().join(format!("firstlight-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let online = firstlight::catalogue::remembering(
+        dir.clone(),
+        Arc::new(|source, emit| {
+            emit(replay(source));
+            Ok(())
+        }),
+    );
+    assert!(screen_of(online).contains("56 images"));
+
+    let offline = firstlight::catalogue::remembering(
+        dir.clone(),
+        Arc::new(|_, _| anyhow::bail!("no route to host")),
+    );
+    let screen = screen_of(offline);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(screen.contains("56 images"), "{screen}");
+    assert!(screen.contains("Orion Nebula"), "{screen}");
+    assert!(screen.contains("offline, showing the saved list"), "{screen}");
+}
+
 /// Small deterministic generator, so a failing seed can be replayed.
 struct Rng(u64);
 

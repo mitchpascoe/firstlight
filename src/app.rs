@@ -8,11 +8,9 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::preview::PreviewManager;
-use crate::source::{self, Image, Source};
+use crate::source::{self, Fetcher, Image, Source};
 use crate::ui;
 
-/// Fetches one source's catalogue, handing over each batch as it arrives.
-pub type Fetcher = Arc<dyn Fn(Source, &mut dyn FnMut(Vec<Image>)) -> Result<()> + Send + Sync>;
 /// Makes an image the wallpaper.
 pub type Setter = Arc<dyn Fn(&Image) -> Result<()> + Send + Sync>;
 
