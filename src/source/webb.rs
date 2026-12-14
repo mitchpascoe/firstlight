@@ -30,7 +30,10 @@ pub fn fetch(emit: &mut dyn FnMut(Vec<Image>)) -> Result<()> {
 }
 
 pub fn parse(html: &str) -> Vec<Image> {
-    html.split("id: '").skip(1).filter_map(parse_record).collect()
+    html.split("id: '")
+        .skip(1)
+        .filter_map(parse_record)
+        .collect()
 }
 
 fn parse_record(record: &str) -> Option<Image> {

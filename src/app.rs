@@ -60,7 +60,10 @@ impl App {
                 let result = fetcher(source, &mut |images| {
                     let _ = tx.send(Msg::Images(images));
                 });
-                let _ = tx.send(Msg::SourceDone(source, result.map_err(|e| format!("{e:#}"))));
+                let _ = tx.send(Msg::SourceDone(
+                    source,
+                    result.map_err(|e| format!("{e:#}")),
+                ));
             });
         }
 
@@ -88,12 +91,11 @@ impl App {
             self.pump();
             terminal.draw(|frame| self.draw(frame))?;
 
-            if event::poll(Duration::from_millis(50))? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind != KeyEventKind::Release {
-                        self.handle_key(key);
-                    }
-                }
+            if event::poll(Duration::from_millis(50))?
+                && let Event::Key(key) = event::read()?
+                && key.kind != KeyEventKind::Release
+            {
+                self.handle_key(key);
             }
         }
         Ok(())
@@ -142,12 +144,12 @@ impl App {
 
         // New arrivals sort in above the cursor. Stay on the same image unless
         // the cursor still rests at the top, where the newest image belongs.
-        if self.selected > 0 {
-            if let Some(key) = current {
-                let visible = self.visible();
-                if let Some(pos) = visible.iter().position(|&i| self.images[i].key() == key) {
-                    self.selected = pos;
-                }
+        if self.selected > 0
+            && let Some(key) = current
+        {
+            let visible = self.visible();
+            if let Some(pos) = visible.iter().position(|&i| self.images[i].key() == key) {
+                self.selected = pos;
             }
         }
     }

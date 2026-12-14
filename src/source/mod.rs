@@ -61,7 +61,13 @@ impl Image {
         let id: String = self
             .id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         format!("{}_{id}", self.source.name().to_lowercase())
     }
@@ -135,5 +141,9 @@ fn agent(timeout: Duration) -> ureq::Agent {
 }
 
 fn get_text(url: &str) -> Result<String> {
-    Ok(agent(PAGE_TIMEOUT).get(url).call()?.body_mut().read_to_string()?)
+    Ok(agent(PAGE_TIMEOUT)
+        .get(url)
+        .call()?
+        .body_mut()
+        .read_to_string()?)
 }

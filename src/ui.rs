@@ -79,12 +79,19 @@ fn draw_list(app: &App, frame: &mut Frame, area: Rect, visible: &[usize]) {
     .areas(area);
 
     frame.render_widget(Line::from("Firstlight").fg(IRIS).bold(), title);
-    frame.render_widget(Line::from(count_text(app, visible.len())).fg(MUTED).right_aligned(), title);
+    frame.render_widget(
+        Line::from(count_text(app, visible.len()))
+            .fg(MUTED)
+            .right_aligned(),
+        title,
+    );
     frame.render_widget(tabs_line(app), tabs);
 
     if visible.is_empty() {
         frame.render_widget(
-            Paragraph::new(empty_text(app)).fg(SUBTLE).wrap(Wrap { trim: true }),
+            Paragraph::new(empty_text(app))
+                .fg(SUBTLE)
+                .wrap(Wrap { trim: true }),
             rows,
         );
         return;
@@ -140,7 +147,10 @@ fn tabs_line(app: &App) -> Line<'static> {
 
 fn empty_text(app: &App) -> String {
     if !app.filter.is_empty() {
-        format!("Nothing matches \"{}\". Press esc to clear the filter.", app.filter)
+        format!(
+            "Nothing matches \"{}\". Press esc to clear the filter.",
+            app.filter
+        )
     } else if !app.loading.is_empty() {
         "Fetching the catalogue".to_string()
     } else if app.images.is_empty() {
@@ -209,7 +219,10 @@ fn draw_detail(app: &mut App, frame: &mut Frame, area: Rect) {
             }
         }
         PreviewState::Loading => {
-            frame.render_widget(Line::from(format!("{} Loading preview", spinner())).fg(MUTED), picture);
+            frame.render_widget(
+                Line::from(format!("{} Loading preview", spinner())).fg(MUTED),
+                picture,
+            );
         }
         PreviewState::Failed => {
             frame.render_widget(Line::from("No preview for this image").fg(MUTED), picture);
@@ -227,9 +240,12 @@ fn draw_detail(app: &mut App, frame: &mut Frame, area: Rect) {
     );
     let room = credit.width as usize * credit_height as usize;
     frame.render_widget(
-        Paragraph::new(truncate(&format!("Credit: {}", image.credit), room.saturating_sub(2)))
-            .fg(MUTED)
-            .wrap(Wrap { trim: true }),
+        Paragraph::new(truncate(
+            &format!("Credit: {}", image.credit),
+            room.saturating_sub(2),
+        ))
+        .fg(MUTED)
+        .wrap(Wrap { trim: true }),
         credit,
     );
 }

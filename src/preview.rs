@@ -30,6 +30,12 @@ pub enum PreviewState {
     Off,
 }
 
+impl Default for PreviewManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PreviewManager {
     /// Asks the terminal which image protocol it speaks. Call before the first draw.
     pub fn new() -> Self {
@@ -74,7 +80,8 @@ impl PreviewManager {
             self.pending.remove(&done);
             match decoded {
                 Some(img) => {
-                    self.cache.insert(done.clone(), picker.new_resize_protocol(img));
+                    self.cache
+                        .insert(done.clone(), picker.new_resize_protocol(img));
                     self.order.push_back(done);
                 }
                 None => {

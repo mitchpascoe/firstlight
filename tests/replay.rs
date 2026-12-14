@@ -80,9 +80,21 @@ fn roman_feed_replays_into_credited_wallpapers() {
     assert_eq!(images.len(), 6, "the 7 Dec 2026 release held six images");
     for image in &images {
         assert_eq!(image.date.unwrap().to_string(), "2026-12-07");
-        assert!(image.wallpaper_url.starts_with("https://assets.science.nasa.gov/"));
-        assert!(image.credit.contains("NASA"), "credit missing on {}", image.title);
-        assert!(!image.description.contains(['<', '&']), "markup left in {}", image.description);
+        assert!(
+            image
+                .wallpaper_url
+                .starts_with("https://assets.science.nasa.gov/")
+        );
+        assert!(
+            image.credit.contains("NASA"),
+            "credit missing on {}",
+            image.title
+        );
+        assert!(
+            !image.description.contains(['<', '&']),
+            "markup left in {}",
+            image.description
+        );
     }
     assert!(images.iter().any(|image| image.title == "Orion Nebula"));
 }
@@ -105,7 +117,10 @@ fn browse_filter_and_set_a_roman_wallpaper() {
 
     let all = harness.screen(140, 40);
     assert!(all.contains("56 images"), "{all}");
-    assert!(all.contains("Orion Nebula"), "newest dated images lead the list\n{all}");
+    assert!(
+        all.contains("Orion Nebula"),
+        "newest dated images lead the list\n{all}"
+    );
 
     harness.press(KeyCode::Tab);
     let roman_only = harness.screen(140, 40);
@@ -116,16 +131,26 @@ fn browse_filter_and_set_a_roman_wallpaper() {
     harness.press(KeyCode::Enter);
     let filtered = harness.screen(140, 40);
     assert!(filtered.contains("1 of 56"), "{filtered}");
-    assert!(filtered.contains("Credit:") && filtered.contains("NASA"), "{filtered}");
+    assert!(
+        filtered.contains("Credit:") && filtered.contains("NASA"),
+        "{filtered}"
+    );
 
     harness.press(KeyCode::Enter);
     harness.settle();
     let done = harness.screen(140, 40);
-    assert!(done.contains("Wallpaper set: Carina Nebula Complex"), "{done}");
+    assert!(
+        done.contains("Wallpaper set: Carina Nebula Complex"),
+        "{done}"
+    );
 
     let wallpapers = harness.wallpapers.lock().unwrap();
     assert_eq!(wallpapers.len(), 1);
-    assert!(wallpapers[0].ends_with("?w=3840&fit=clip"), "{}", wallpapers[0]);
+    assert!(
+        wallpapers[0].ends_with("?w=3840&fit=clip"),
+        "{}",
+        wallpapers[0]
+    );
 }
 
 #[test]
@@ -150,7 +175,10 @@ fn one_dead_source_leaves_the_other_usable() {
     terminal.draw(|frame| app.draw(frame)).unwrap();
     let screen = terminal.backend().to_string();
     assert!(screen.contains("50 images"), "{screen}");
-    assert!(screen.contains("Roman: science.nasa.gov is down"), "{screen}");
+    assert!(
+        screen.contains("Roman: science.nasa.gov is down"),
+        "{screen}"
+    );
 }
 
 fn screen_of(fetcher: firstlight::source::Fetcher) -> String {
@@ -187,7 +215,10 @@ fn the_last_good_catalogue_survives_going_offline() {
 
     assert!(screen.contains("56 images"), "{screen}");
     assert!(screen.contains("Orion Nebula"), "{screen}");
-    assert!(screen.contains("offline, showing the saved list"), "{screen}");
+    assert!(
+        screen.contains("offline, showing the saved list"),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -200,7 +231,11 @@ fn the_pick_of_the_day_is_stable_fresh_first_and_in_range() {
 
     for offset in 0..=3 {
         let day = release + Days::new(offset);
-        assert_eq!(firstlight::source::pick_for(day, &images), Some(0), "day {day}");
+        assert_eq!(
+            firstlight::source::pick_for(day, &images),
+            Some(0),
+            "day {day}"
+        );
     }
 
     let mut rng = Rng(7);
@@ -209,10 +244,17 @@ fn the_pick_of_the_day_is_stable_fresh_first_and_in_range() {
         let len = 1 + rng.next(images.len());
         let pick = firstlight::source::pick_for(day, &images[..len]).unwrap();
         assert!(pick < len);
-        assert_eq!(firstlight::source::pick_for(day, &images[..len]), Some(pick));
+        assert_eq!(
+            firstlight::source::pick_for(day, &images[..len]),
+            Some(pick)
+        );
         if len > 1 {
             let next = firstlight::source::pick_for(day + Days::new(1), &images[..len]);
-            assert_ne!(next, Some(pick), "the pick must change overnight ({day}, {len} images)");
+            assert_ne!(
+                next,
+                Some(pick),
+                "the pick must change overnight ({day}, {len} images)"
+            );
         }
     }
     assert_eq!(firstlight::source::pick_for(release, &[]), None);
@@ -223,7 +265,10 @@ struct Rng(u64);
 
 impl Rng {
     fn next(&mut self, below: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.0 >> 33) as usize) % below
     }
 }
@@ -260,8 +305,15 @@ fn any_keys_at_any_size_keep_the_screen_drawable() {
             harness.screen(width, height);
             harness.settle();
             // Every wallpaper request must be for an image the catalogue holds.
-            let known = |url: &String| Source::ALL.iter().any(|s| replay(*s).iter().any(|i| &i.wallpaper_url == url));
-            assert!(harness.wallpapers.lock().unwrap().iter().all(known), "seed {seed} step {step}");
+            let known = |url: &String| {
+                Source::ALL
+                    .iter()
+                    .any(|s| replay(*s).iter().any(|i| &i.wallpaper_url == url))
+            };
+            assert!(
+                harness.wallpapers.lock().unwrap().iter().all(known),
+                "seed {seed} step {step}"
+            );
         }
     }
 }
@@ -278,7 +330,12 @@ fn parsers_survive_truncated_and_garbled_input() {
             let garbled = format!("{}{}", &text[cut..], &text[..cut]);
             for input in [&text[..cut], &text[cut..], garbled.as_str()] {
                 for image in roman::parse(input).into_iter().chain(webb::parse(input)) {
-                    assert!(image.key().chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+                    assert!(
+                        image
+                            .key()
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                    );
                     assert!(image.wallpaper_url.starts_with("https://"), "seed {seed}");
                 }
             }

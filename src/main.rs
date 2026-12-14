@@ -9,8 +9,8 @@ use anyhow::{Context, Result, bail};
 use firstlight::app::App;
 use firstlight::preview::PreviewManager;
 use firstlight::source::{self, Fetcher, Image, Source};
-use firstlight::{cache, catalogue};
 use firstlight::wallpaper;
+use firstlight::{cache, catalogue};
 
 const USAGE: &str = "\
 Browse telescope images and set one as the macOS wallpaper.
@@ -108,7 +108,12 @@ fn catalogue(args: &[&str]) -> Result<Vec<Image>> {
 fn set(image: Option<&Image>) -> Result<()> {
     let image = image.context("no images found")?;
     wallpaper::set_from(image)?;
-    println!("Wallpaper set: {} ({}). Credit: {}", image.title, image.source.name(), image.credit);
+    println!(
+        "Wallpaper set: {} ({}). Credit: {}",
+        image.title,
+        image.source.name(),
+        image.credit
+    );
     Ok(())
 }
 
