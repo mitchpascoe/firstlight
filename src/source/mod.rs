@@ -105,6 +105,23 @@ pub fn sort(images: &mut [Image]) {
 const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How long a new release stays the pick of the day.
+const FRESH_DAYS: i64 = 3;
+
+/// The pick for `day`, as an index into a list that `sort` has ordered.
+///
+/// A release from the last few days wins: that is the first light worth seeing.
+/// Otherwise the pick walks through the catalogue, one image a day.
+pub fn pick_for(day: NaiveDate, images: &[Image]) -> Option<usize> {
+    let newest = images.first()?;
+    let age = newest.date.map(|released| (day - released).num_days());
+    if matches!(age, Some(0..=FRESH_DAYS)) {
+        return Some(0);
+    }
+    let days = day.signed_duration_since(NaiveDate::default()).num_days();
+    Some(days.rem_euclid(images.len() as i64) as usize)
+}
+
 pub fn http() -> ureq::Agent {
     agent(DOWNLOAD_TIMEOUT)
 }

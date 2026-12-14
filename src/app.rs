@@ -204,6 +204,7 @@ impl App {
             KeyCode::Char('g') | KeyCode::Home => self.select(0),
             KeyCode::Char('G') | KeyCode::End => self.select(usize::MAX),
             KeyCode::Char('r') => self.select_random(),
+            KeyCode::Char('t') => self.select_today(),
             KeyCode::Tab => self.cycle_source(true),
             KeyCode::BackTab => self.cycle_source(false),
             KeyCode::Char('/') => {
@@ -242,6 +243,16 @@ impl App {
         let step = if forward { 1 } else { tabs.len() - 1 };
         self.source = tabs[(at + step) % tabs.len()];
         self.select(0);
+    }
+
+    /// Clears the filters and jumps to the pick of the day.
+    fn select_today(&mut self) {
+        self.filter.clear();
+        self.source = None;
+        if let Some(index) = source::pick_for(chrono::Local::now().date_naive(), &self.images) {
+            self.select(index);
+            self.status = Status::Done(format!("Today's pick: {}", self.images[index].title));
+        }
     }
 
     fn select_random(&mut self) {

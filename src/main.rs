@@ -16,6 +16,7 @@ const USAGE: &str = "\
 Browse telescope images and set one as the macOS wallpaper.
 
   firstlight                  browse
+  firstlight today [SOURCE]   set the pick of the day: a new release, else one image a day
   firstlight latest [SOURCE]  set the newest image as the wallpaper
   firstlight random [SOURCE]  set a random image as the wallpaper
   firstlight list [SOURCE]    print the catalogue
@@ -29,6 +30,10 @@ fn main() -> ExitCode {
 
     let result = match args.as_slice() {
         [] => browse(),
+        ["today", source @ ..] => catalogue(source).and_then(|images| {
+            let today = chrono::Local::now().date_naive();
+            set(source::pick_for(today, &images).map(|index| &images[index]))
+        }),
         ["latest", source @ ..] => catalogue(source).and_then(|images| set(images.first())),
         ["random", source @ ..] => catalogue(source).and_then(|images| set(random(&images))),
         ["list", source @ ..] => catalogue(source).map(|images| print_rows(&images)),

@@ -190,6 +190,34 @@ fn the_last_good_catalogue_survives_going_offline() {
     assert!(screen.contains("offline, showing the saved list"), "{screen}");
 }
 
+#[test]
+fn the_pick_of_the_day_is_stable_fresh_first_and_in_range() {
+    use chrono::{Days, NaiveDate};
+    let mut images = replay(Source::Roman);
+    images.extend(replay(Source::Webb));
+    firstlight::source::sort(&mut images);
+    let release = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+
+    for offset in 0..=3 {
+        let day = release + Days::new(offset);
+        assert_eq!(firstlight::source::pick_for(day, &images), Some(0), "day {day}");
+    }
+
+    let mut rng = Rng(7);
+    for _ in 0..500 {
+        let day = release + Days::new(4 + rng.next(4000) as u64);
+        let len = 1 + rng.next(images.len());
+        let pick = firstlight::source::pick_for(day, &images[..len]).unwrap();
+        assert!(pick < len);
+        assert_eq!(firstlight::source::pick_for(day, &images[..len]), Some(pick));
+        if len > 1 {
+            let next = firstlight::source::pick_for(day + Days::new(1), &images[..len]);
+            assert_ne!(next, Some(pick), "the pick must change overnight ({day}, {len} images)");
+        }
+    }
+    assert_eq!(firstlight::source::pick_for(release, &[]), None);
+}
+
 /// Small deterministic generator, so a failing seed can be replayed.
 struct Rng(u64);
 
@@ -208,6 +236,7 @@ fn any_keys_at_any_size_keep_the_screen_drawable() {
         KeyCode::Char('g'),
         KeyCode::Char('G'),
         KeyCode::Char('r'),
+        KeyCode::Char('t'),
         KeyCode::Char('/'),
         KeyCode::Char('a'),
         KeyCode::Char('z'),
