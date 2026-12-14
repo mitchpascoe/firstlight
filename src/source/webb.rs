@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use chrono::NaiveDate;
 
-use super::text::js_unescape;
+use super::text::{js_unescape, plain};
 use super::{Image, Source, get_text};
 
 const CDN: &str = "https://cdn.esawebb.org/archives/images";
@@ -44,7 +44,7 @@ fn parse_record(record: &str) -> Option<Image> {
 
     let title = between(record, "title: '", "',\n")
         .or_else(|| between(record, "title: '", "'"))
-        .map(js_unescape)
+        .map(|raw| plain(&js_unescape(raw)))
         .unwrap_or_else(|| id.to_string());
     let date = between(record, "potw: '", "'")
         .and_then(|text| NaiveDate::parse_from_str(text, "%d %B %Y").ok());

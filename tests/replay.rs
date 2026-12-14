@@ -100,6 +100,30 @@ fn roman_feed_replays_into_credited_wallpapers() {
 }
 
 #[test]
+fn webb_titles_come_out_as_plain_text() {
+    let images = webb::parse(include_str!("fixtures/webb-page-entities.html"));
+
+    // The real page sends "Webb&#39;s View Around ..." and "ESA/Hubble &amp; ...".
+    assert!(images.iter().any(|image| {
+        image
+            .title
+            .starts_with("Webb's View Around the Extremely Red Quasar")
+    }));
+    for image in &images {
+        assert!(
+            !image.title.contains(['&', '<', '>']) || image.title.contains(" & "),
+            "{}",
+            image.title
+        );
+        assert!(
+            !image.title.contains("&#") && !image.title.contains("&amp;"),
+            "{}",
+            image.title
+        );
+    }
+}
+
+#[test]
 fn webb_page_replays_into_unique_images() {
     let images = webb::parse(WEBB);
 
