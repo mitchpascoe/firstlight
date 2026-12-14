@@ -1,119 +1,222 @@
-use std::time::Duration;
+use std::collections::HashSet;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{
-    layout::{Constraint, Layout, Rect},
-    style::{Color, Style, Stylize},
-    text::{Line, Span},
-    widgets::{Block, BorderType, List, ListItem, ListState, Padding},
-    DefaultTerminal, Frame,
-};
-use ratatui_image::StatefulImage;
+use anyhow::Result;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::{DefaultTerminal, Frame};
 
-use crate::esa::{self, EsaImage};
 use crate::preview::PreviewManager;
-use crate::wallpaper;
+use crate::source::{self, Image, Source};
+use crate::ui;
 
-const HIGHLIGHT: Color = Color::Rgb(196, 167, 231); // #c4a7e7
-const BORDER: Color = Color::Rgb(110, 106, 134); // #6e6a86
-const TITLE_COLOR: Color = Color::Rgb(224, 222, 244); // #e0def4
-const MUTED: Color = Color::Rgb(144, 140, 170); // #908caa
+/// Fetches one source's catalogue, handing over each batch as it arrives.
+pub type Fetcher = Arc<dyn Fn(Source, &mut dyn FnMut(Vec<Image>)) -> Result<()> + Send + Sync>;
+/// Makes an image the wallpaper.
+pub type Setter = Arc<dyn Fn(&Image) -> Result<()> + Send + Sync>;
+
+/// A preview loads once the selection has rested this long, so holding `j` costs nothing.
+const PREVIEW_DELAY: Duration = Duration::from_millis(120);
+const PAGE: usize = 10;
+
+enum Msg {
+    Images(Vec<Image>),
+    SourceDone(Source, Result<(), String>),
+    WallpaperDone(String, Result<(), String>),
+}
+
+pub(crate) enum Status {
+    None,
+    Working(String),
+    Done(String),
+    Failed(String),
+}
 
 pub struct App {
-    images: Vec<EsaImage>,
-    selected: usize,
-    preview: PreviewManager,
-    status: Option<String>,
-    filter: String,
-    filtering: bool,
+    pub(crate) images: Vec<Image>,
+    seen: HashSet<String>,
+    pub(crate) loading: Vec<Source>,
+    pub(crate) selected: usize,
+    selected_at: Instant,
+    pub(crate) source: Option<Source>,
+    pub(crate) filter: String,
+    pub(crate) filtering: bool,
+    pub(crate) status: Status,
+    setting: bool,
+    pub(crate) preview: PreviewManager,
+    setter: Setter,
+    tx: mpsc::Sender<Msg>,
+    rx: mpsc::Receiver<Msg>,
     should_exit: bool,
 }
 
 impl App {
-    pub fn new() -> anyhow::Result<Self> {
-        let images = esa::fetch_images()?;
-        let preview = PreviewManager::new();
+    /// Starts loading every source in the background and returns at once.
+    pub fn new(preview: PreviewManager, fetcher: Fetcher, setter: Setter) -> Self {
+        let (tx, rx) = mpsc::channel();
 
-        Ok(Self {
-            images,
+        for source in Source::ALL {
+            let (tx, fetcher) = (tx.clone(), fetcher.clone());
+            thread::spawn(move || {
+                let result = fetcher(source, &mut |images| {
+                    let _ = tx.send(Msg::Images(images));
+                });
+                let _ = tx.send(Msg::SourceDone(source, result.map_err(|e| format!("{e:#}"))));
+            });
+        }
+
+        Self {
+            images: Vec::new(),
+            seen: HashSet::new(),
+            loading: Source::ALL.to_vec(),
             selected: 0,
-            preview,
-            status: None,
+            selected_at: Instant::now(),
+            source: None,
             filter: String::new(),
             filtering: false,
+            status: Status::None,
+            setting: false,
+            preview,
+            setter,
+            tx,
+            rx,
             should_exit: false,
-        })
+        }
     }
 
-    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
+    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> Result<()> {
         while !self.should_exit {
+            self.pump();
             terminal.draw(|frame| self.draw(frame))?;
 
             if event::poll(Duration::from_millis(50))? {
                 if let Event::Key(key) = event::read()? {
-                    self.handle_key(key);
+                    if key.kind != KeyEventKind::Release {
+                        self.handle_key(key);
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    fn filtered_indices(&self) -> Vec<usize> {
-        if self.filter.is_empty() {
-            (0..self.images.len()).collect()
-        } else {
-            let q = self.filter.to_lowercase();
-            self.images
-                .iter()
-                .enumerate()
-                .filter_map(|(i, img)| img.title.to_lowercase().contains(&q).then_some(i))
-                .collect()
+    pub fn draw(&mut self, frame: &mut Frame) {
+        ui::draw(self, frame);
+    }
+
+    /// Takes in whatever the background threads have finished.
+    pub fn pump(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Images(images) => self.add_images(images),
+                Msg::SourceDone(source, result) => {
+                    self.loading.retain(|s| *s != source);
+                    if let Err(err) = result {
+                        self.status = Status::Failed(format!("{}: {err}", source.name()));
+                    }
+                }
+                Msg::WallpaperDone(title, result) => {
+                    self.setting = false;
+                    self.status = match result {
+                        Ok(()) => Status::Done(format!("Wallpaper set: {title}")),
+                        Err(err) => Status::Failed(err),
+                    };
+                }
+            }
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent) {
+    /// True while a catalogue or a wallpaper is still on its way.
+    pub fn is_busy(&self) -> bool {
+        self.setting || !self.loading.is_empty()
+    }
+
+    fn add_images(&mut self, images: Vec<Image>) {
+        let current = self.current().map(Image::key);
+
+        for image in images {
+            if self.seen.insert(image.key()) {
+                self.images.push(image);
+            }
+        }
+        source::sort(&mut self.images);
+
+        // New arrivals sort in above the cursor. Stay on the same image unless
+        // the cursor still rests at the top, where the newest image belongs.
+        if self.selected > 0 {
+            if let Some(key) = current {
+                let visible = self.visible();
+                if let Some(pos) = visible.iter().position(|&i| self.images[i].key() == key) {
+                    self.selected = pos;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn visible(&self) -> Vec<usize> {
+        let query = self.filter.to_lowercase();
+        self.images
+            .iter()
+            .enumerate()
+            .filter(|(_, img)| self.source.is_none_or(|source| img.source == source))
+            .filter(|(_, img)| query.is_empty() || img.title.to_lowercase().contains(&query))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub(crate) fn current(&self) -> Option<&Image> {
+        self.visible().get(self.selected).map(|&i| &self.images[i])
+    }
+
+    pub(crate) fn selection_rested(&self) -> bool {
+        self.selected_at.elapsed() >= PREVIEW_DELAY
+    }
+
+    pub(crate) fn clamp_selection(&mut self, len: usize) {
+        self.selected = self.selected.min(len.saturating_sub(1));
+    }
+
+    fn select(&mut self, index: usize) {
+        let last = self.visible().len().saturating_sub(1);
+        let index = index.min(last);
+        if index != self.selected {
+            self.selected = index;
+            self.selected_at = Instant::now();
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_exit = true;
-            return;
-        }
-
-        if self.filtering {
+        } else if self.filtering {
             self.handle_filter_key(key);
-            return;
+        } else {
+            self.handle_browse_key(key);
         }
+    }
 
-        let indices = self.filtered_indices();
-        let len = indices.len();
-
+    fn handle_browse_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.should_exit = true,
-            KeyCode::Char('j') | KeyCode::Down => {
-                if len > 0 {
-                    self.selected = (self.selected + 1).min(len - 1);
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.selected = self.selected.saturating_sub(1);
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.selected = 0;
-            }
-            KeyCode::End => {
-                if len > 0 {
-                    self.selected = len - 1;
-                }
-            }
+            KeyCode::Char('j') | KeyCode::Down => self.select(self.selected.saturating_add(1)),
+            KeyCode::Char('k') | KeyCode::Up => self.select(self.selected.saturating_sub(1)),
+            KeyCode::PageDown => self.select(self.selected.saturating_add(PAGE)),
+            KeyCode::PageUp => self.select(self.selected.saturating_sub(PAGE)),
+            KeyCode::Char('g') | KeyCode::Home => self.select(0),
+            KeyCode::Char('G') | KeyCode::End => self.select(usize::MAX),
+            KeyCode::Char('r') => self.select_random(),
+            KeyCode::Tab => self.cycle_source(true),
+            KeyCode::BackTab => self.cycle_source(false),
             KeyCode::Char('/') => {
                 self.filtering = true;
+                self.status = Status::None;
+            }
+            KeyCode::Esc => {
                 self.filter.clear();
-                self.status = None;
+                self.select(0);
             }
-            KeyCode::Enter => {
-                if let Some(&idx) = indices.get(self.selected) {
-                    let img = self.images[idx].clone();
-                    self.set_wallpaper(img);
-                }
-            }
+            KeyCode::Enter => self.set_wallpaper(),
             _ => {}
         }
     }
@@ -123,133 +226,51 @@ impl App {
             KeyCode::Esc => {
                 self.filtering = false;
                 self.filter.clear();
-                self.selected = 0;
             }
-            KeyCode::Enter => {
-                self.filtering = false;
-            }
+            KeyCode::Enter | KeyCode::Down | KeyCode::Tab => self.filtering = false,
             KeyCode::Backspace => {
                 self.filter.pop();
-                self.selected = 0;
             }
-            KeyCode::Char(c) => {
-                self.filter.push(c);
-                self.selected = 0;
-            }
-            _ => {}
+            KeyCode::Char(c) => self.filter.push(c),
+            _ => return,
+        }
+        self.select(0);
+    }
+
+    fn cycle_source(&mut self, forward: bool) {
+        let mut tabs = vec![None];
+        tabs.extend(Source::ALL.map(Some));
+        let at = tabs.iter().position(|tab| *tab == self.source).unwrap_or(0);
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        self.source = tabs[(at + step) % tabs.len()];
+        self.select(0);
+    }
+
+    fn select_random(&mut self) {
+        let len = self.visible().len();
+        if len > 1 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos() as usize);
+            // Never land on the current image again.
+            self.select((self.selected + 1 + nanos % (len - 1)) % len);
         }
     }
 
-    fn set_wallpaper(&mut self, img: EsaImage) {
-        self.status = Some(format!("Downloading {}...", img.title));
-
-        match esa::download(&img.wallpaper_url, "wall", &img.id) {
-            Ok(path) => match wallpaper::set_wallpaper(&path) {
-                Ok(()) => self.status = Some(format!("Wallpaper set: {}", img.title)),
-                Err(e) => self.status = Some(format!("Error: {e}")),
-            },
-            Err(e) => self.status = Some(format!("Download failed: {e}")),
+    fn set_wallpaper(&mut self) {
+        if self.setting {
+            return;
         }
-    }
-
-    fn draw(&mut self, frame: &mut Frame) {
-        let indices = self.filtered_indices();
-        self.selected = self.selected.min(indices.len().saturating_sub(1));
-
-        let [main_area, help_area] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
-
-        let [list_area, preview_area] =
-            Layout::horizontal([Constraint::Percentage(35), Constraint::Percentage(65)])
-                .areas(main_area);
-
-        self.draw_list(frame, list_area, &indices);
-        self.draw_preview(frame, preview_area, &indices);
-        self.draw_help(frame, help_area);
-    }
-
-    fn draw_list(&mut self, frame: &mut Frame, area: Rect, indices: &[usize]) {
-        let title = if self.filtering {
-            format!(" Filter: {}_ ", self.filter)
-        } else {
-            " Firstlight ".to_string()
-        };
-
-        let items: Vec<ListItem> = indices
-            .iter()
-            .map(|&i| {
-                let img = &self.images[i];
-                let date = if img.date.is_empty() {
-                    "          ".to_string()
-                } else {
-                    img.date.clone()
-                };
-                ListItem::new(Line::from(vec![
-                    Span::styled(format!("{date}  "), Style::new().fg(MUTED)),
-                    Span::raw(img.title.clone()),
-                ]))
-            })
-            .collect();
-
-        let list = List::new(items)
-            .block(
-                Block::bordered()
-                    .border_style(Style::new().fg(BORDER))
-                    .border_type(BorderType::Rounded)
-                    .title(Span::from(title).fg(TITLE_COLOR).bold())
-                    .padding(Padding::horizontal(1)),
-            )
-            .highlight_style(Style::new().fg(HIGHLIGHT).bold())
-            .highlight_symbol("> ");
-
-        let mut state = ListState::default().with_selected(Some(self.selected));
-        frame.render_stateful_widget(list, area, &mut state);
-    }
-
-    fn draw_preview(&mut self, frame: &mut Frame, area: Rect, indices: &[usize]) {
-        let Some(&idx) = indices.get(self.selected) else {
-            frame.render_widget(preview_block(""), area);
+        let Some(image) = self.current().cloned() else {
             return;
         };
 
-        let img = &self.images[idx];
-        let date_title = format_date(&img.date);
-        let id = img.id.clone();
-        let preview_url = img.preview_url.clone();
-
-        let block = preview_block(&date_title);
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-
-        self.preview.ensure_loaded(&id, &preview_url);
-
-        if let Some(protocol) = self.preview.get_mut(&id) {
-            frame.render_stateful_widget(StatefulImage::default(), inner, protocol);
-        }
+        self.setting = true;
+        self.status = Status::Working(format!("Fetching {}", image.title));
+        let (tx, setter) = (self.tx.clone(), self.setter.clone());
+        thread::spawn(move || {
+            let result = setter(&image).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Msg::WallpaperDone(image.title, result));
+        });
     }
-
-    fn draw_help(&self, frame: &mut Frame, area: Rect) {
-        let text = if self.filtering {
-            " esc cancel  enter apply  type to filter".to_string()
-        } else if let Some(status) = &self.status {
-            format!(" {status}  |  j/k navigate  enter set wallpaper  / filter  q quit")
-        } else {
-            " j/k navigate  enter set wallpaper  / filter  q quit".to_string()
-        };
-
-        frame.render_widget(Line::from(text).fg(MUTED), area);
-    }
-}
-
-fn preview_block(date_title: &str) -> Block<'_> {
-    Block::bordered()
-        .border_style(Style::new().fg(BORDER))
-        .border_type(BorderType::Rounded)
-        .title(Span::from(format!(" {date_title} ")).fg(MUTED).italic())
-}
-
-fn format_date(date_str: &str) -> String {
-    chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
-        .map(|d| d.format("%B %-d, %Y").to_string())
-        .unwrap_or_else(|_| date_str.to_string())
 }

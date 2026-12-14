@@ -3,7 +3,19 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
-pub fn set_wallpaper(image_path: &Path) -> Result<()> {
+use crate::cache;
+use crate::source::Image;
+
+/// Downloads the full-size image and makes it the wallpaper.
+pub fn set_from(image: &Image) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        anyhow::bail!("setting the wallpaper needs macOS");
+    }
+    let path = cache::download(&image.wallpaper_url, "wall", &image.key())?;
+    set_wallpaper(&path)
+}
+
+fn set_wallpaper(image_path: &Path) -> Result<()> {
     let path_str = image_path
         .to_str()
         .context("Image path is not valid UTF-8")?;
