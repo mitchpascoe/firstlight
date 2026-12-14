@@ -15,8 +15,8 @@ use crate::source::{Image, Source};
 
 const TEXT: Color = Color::Rgb(224, 222, 244);
 const SUBTLE: Color = Color::Rgb(144, 140, 170);
-const MUTED: Color = Color::Rgb(110, 106, 134);
-const SURFACE: Color = Color::Rgb(42, 39, 63);
+const MUTED: Color = Color::Rgb(128, 124, 153);
+const SURFACE: Color = Color::Rgb(57, 53, 82);
 const IRIS: Color = Color::Rgb(196, 167, 231);
 const GOLD: Color = Color::Rgb(246, 193, 119);
 const FOAM: Color = Color::Rgb(156, 207, 216);
@@ -37,7 +37,13 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
     app.clamp_selection(visible.len());
 
     let area = frame.area();
-    let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let status_height = u16::from(!matches!(app.status, Status::None));
+    let [body, status, footer] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(status_height),
+        Constraint::Length(1),
+    ])
+    .areas(area);
     let [list, detail] = if area.width >= WIDE {
         let list_width = (area.width * 36 / 100).clamp(34, 54);
         Layout::horizontal([Constraint::Length(list_width), Constraint::Min(0)])
@@ -51,6 +57,7 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
 
     draw_list(app, frame, inset(list), &visible);
     draw_detail(app, frame, inset(detail));
+    draw_status(app, frame, inset(status));
     draw_footer(app, frame, inset(footer));
 }
 
@@ -86,9 +93,10 @@ fn draw_list(app: &App, frame: &mut Frame, area: Rect, visible: &[usize]) {
     let width = rows.width as usize;
     let items: Vec<ListItem> = visible
         .iter()
-        .map(|&i| ListItem::new(row(&app.images[i], width)))
+        .enumerate()
+        .map(|(at, &i)| ListItem::new(row(&app.images[i], width, at == app.selected)))
         .collect();
-    let list = List::new(items).highlight_style(Style::new().bg(SURFACE).fg(TEXT).bold());
+    let list = List::new(items).highlight_style(Style::new().bg(SURFACE).bold());
     let mut state = ListState::default().with_selected(Some(app.selected));
     frame.render_stateful_widget(list, rows, &mut state);
 }
@@ -142,21 +150,30 @@ fn empty_text(app: &App) -> String {
     }
 }
 
-fn row(image: &Image, width: usize) -> Line<'static> {
+fn row(image: &Image, width: usize, selected: bool) -> Line<'static> {
+    let format = match width {
+        0..32 => "",
+        32..52 => "%-d %b %y",
+        _ => "%-d %b %Y",
+    };
     let date = image
         .date
-        .filter(|_| width >= 40)
-        .map(|date| date.format("%-d %b %Y").to_string())
+        .filter(|_| !format.is_empty())
+        .map(|date| date.format(format).to_string())
         .unwrap_or_default();
-    let room = width.saturating_sub(2 + date.chars().count() + 2);
+    // Two columns for the marker and one at the right edge stay clear.
+    let room = width.saturating_sub(2 + date.chars().count() + 3);
     let title = truncate(&image.title, room);
-    let gap = width.saturating_sub(2 + title.chars().count() + date.chars().count());
+    let gap = width.saturating_sub(2 + title.chars().count() + date.chars().count() + 1);
+    let marker = if selected { "▌ " } else { "● " };
+    let date_color = if selected { SUBTLE } else { MUTED };
 
     Line::from(vec![
-        Span::from("● ").fg(source_color(image.source)),
+        Span::from(marker).fg(source_color(image.source)),
         Span::from(title).fg(TEXT),
         Span::from(" ".repeat(gap)),
-        Span::from(date).fg(MUTED),
+        Span::from(date).fg(date_color),
+        Span::from(" "),
     ])
 }
 
@@ -200,9 +217,20 @@ fn draw_detail(app: &mut App, frame: &mut Frame, area: Rect) {
         PreviewState::Off => {}
     }
 
+    // The credit keeps its own rows at the bottom, so a long description never pushes it out.
+    let credit_height = if caption_height > 3 { 2 } else { 1 };
+    let [about, credit] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(credit_height)]).areas(caption);
     frame.render_widget(
         Paragraph::new(caption_lines(&image)).wrap(Wrap { trim: true }),
-        caption,
+        about,
+    );
+    let room = credit.width as usize * credit_height as usize;
+    frame.render_widget(
+        Paragraph::new(truncate(&format!("Credit: {}", image.credit), room.saturating_sub(2)))
+            .fg(MUTED)
+            .wrap(Wrap { trim: true }),
+        credit,
     );
 }
 
@@ -215,46 +243,51 @@ fn caption_lines(image: &Image) -> Vec<Line<'static>> {
     let mut lines = vec![
         Line::from(image.title.clone()).fg(TEXT).bold(),
         Line::from(meta),
-        Line::from(format!("Credit: {}", image.credit)).fg(MUTED),
     ];
     if !image.description.is_empty() {
-        lines.push(Line::default());
         lines.push(Line::from(image.description.clone()).fg(SUBTLE));
     }
     lines
 }
 
-fn draw_footer(app: &App, frame: &mut Frame, area: Rect) {
-    let mut spans = match &app.status {
-        Status::None => Vec::new(),
-        Status::Working(text) => vec![Span::from(format!("{} {text}", spinner())).fg(IRIS)],
-        Status::Done(text) => vec![Span::from(text.clone()).fg(FOAM)],
-        Status::Failed(text) => vec![Span::from(text.clone()).fg(LOVE)],
+fn draw_status(app: &App, frame: &mut Frame, area: Rect) {
+    let line = match &app.status {
+        Status::None => return,
+        Status::Working(text) => Line::from(format!("{} {text}", spinner())).fg(IRIS),
+        Status::Done(text) => Line::from(format!("✓ {text}")).fg(FOAM),
+        Status::Failed(text) => Line::from(format!("✗ {text}")).fg(LOVE),
     };
+    frame.render_widget(line, area);
+}
 
+fn draw_footer(app: &App, frame: &mut Frame, area: Rect) {
+    // Most useful first: a narrow terminal drops keys from the end, never mid-word.
     let keys: &[(&str, &str)] = if app.filtering {
-        &[("type", "to filter"), ("enter", "keep"), ("esc", "clear")]
+        &[("enter", "keep"), ("esc", "clear"), ("type", "to filter")]
     } else {
         &[
-            ("j/k", "move"),
-            ("tab", "source"),
-            ("/", "filter"),
-            ("r", "random"),
             ("enter", "set wallpaper"),
+            ("j/k", "move"),
+            ("/", "filter"),
+            ("tab", "source"),
+            ("t", "today"),
+            ("r", "random"),
             ("q", "quit"),
         ]
     };
-    if !spans.is_empty() && area.width < WIDE {
-        // A narrow terminal has room for the status or the keys, not both.
-        frame.render_widget(Line::from(spans), area);
-        return;
-    }
+
+    let mut spans = Vec::new();
+    let mut used = 0;
     for (key, label) in keys {
-        if !spans.is_empty() {
-            spans.push(Span::from("   "));
+        let gap = if spans.is_empty() { 0 } else { 3 };
+        let width = gap + key.chars().count() + 1 + label.chars().count();
+        if used + width > area.width as usize {
+            break;
         }
-        spans.push(Span::from(*key).fg(SUBTLE));
-        spans.push(Span::from(format!(" {label}")).fg(MUTED));
+        used += width;
+        spans.push(Span::from(" ".repeat(gap)));
+        spans.push(Span::from(*key).fg(TEXT));
+        spans.push(Span::from(format!(" {label}")).fg(SUBTLE));
     }
     frame.render_widget(Line::from(spans), area);
 }
